@@ -1,0 +1,90 @@
+name: Linux ARM64 setup AppImage
+
+on:
+  push:
+    branches: [linux-arm64-appimage]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  package:
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 20
+    env:
+      LC_ALL: C.UTF-8
+      ARCH: aarch64
+      RELEASE: v1.0.1-linux-arm64.1
+      STANDALONE: FaceShip-Setup-v1.0.1-linux-arm64
+      IMAGE: FaceShip-Setup-v1.0.1-linux-aarch64.AppImage
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: Fetch pinned release inputs
+        run: |
+          set -euo pipefail
+          test "$(uname -m)" = aarch64
+          sudo apt-get update -q
+          sudo apt-get install -y -q --no-install-recommends \
+            binutils desktop-file-utils xauth x11-utils xvfb libxkbcommon-x11-0 libxcb-xkb1 \
+            libx11-xcb1 libvulkan1 mesa-vulkan-drivers
+          work="$RUNNER_TEMP"
+          curl -fLsS --retry 3 "https://github.com/xXJSONDeruloXx/Faceship/releases/download/$RELEASE/$STANDALONE" -o "$work/setup"
+          curl -fLsS --retry 3 https://github.com/AppImage/appimagetool/releases/download/continuous/appimagetool-aarch64.AppImage -o "$work/appimagetool"
+          curl -fLsS --retry 3 https://github.com/AppImage/type2-runtime/releases/download/continuous/runtime-aarch64 -o "$work/runtime"
+          printf '%s  %s\n' \
+            e443beecc808089fb25f39771296c32641ba859934512c86aa39f23eb0611272 "$work/setup" \
+            d6a061996de690434996c2a523eafedd0a23780aaf02d69ce364537e71607e94 "$work/appimagetool" \
+            9a72a744d221576c9347ec074243acc5c3c7568896b12714e0e82e9f0bf47900 "$work/runtime" | sha256sum -c
+          chmod 755 "$work/appimagetool"
+          readelf -h "$work/setup" | grep -E 'Machine:.*AArch64'
+
+      - name: Package the verified standalone setup
+        run: |
+          set -euo pipefail
+          app="$RUNNER_TEMP/FaceShip.AppDir"
+          install -Dm755 packaging/appimage/AppRun "$app/AppRun"
+          install -Dm755 "$RUNNER_TEMP/setup" "$app/usr/bin/faceship-setup"
+          install -Dm644 packaging/appimage/faceship-setup.desktop "$app/faceship-setup.desktop"
+          install -Dm644 packaging/appimage/faceship-setup.svg "$app/faceship-setup.svg"
+          install -Dm644 LICENSE "$app/usr/share/licenses/faceship/LICENSE"
+          desktop-file-validate "$app/faceship-setup.desktop"
+          mkdir -p out
+          "$RUNNER_TEMP/appimagetool" --appimage-extract-and-run --no-appstream --runtime-file "$RUNNER_TEMP/runtime" "$app" "out/$IMAGE"
+          test -x "out/$IMAGE"
+          readelf -h "out/$IMAGE" | grep -E 'Machine:.*AArch64'
+
+      - name: Verify embedded payload, CLI and GUI without game files
+        run: |
+          set -euo pipefail
+          export IMAGE_PATH="$PWD/out/$IMAGE"
+          (
+            cd "$RUNNER_TEMP"
+            "$IMAGE_PATH" --appimage-extract >/dev/null
+            cmp "$RUNNER_TEMP/setup" squashfs-root/usr/bin/faceship-setup
+            test -f squashfs-root/usr/share/licenses/faceship/LICENSE
+          )
+          export HOME="$RUNNER_TEMP/empty-home" XDG_RUNTIME_DIR="$RUNNER_TEMP/gui-runtime"
+          install -dm700 "$HOME" "$XDG_RUNTIME_DIR"
+          "$IMAGE_PATH" --appimage-extract-and-run help > "$RUNNER_TEMP/appimage-help.txt"
+          test -s "$RUNNER_TEMP/appimage-help.txt"
+          xvfb-run -a -s "-screen 0 1280x800x24" bash -euo pipefail -c '
+            "$IMAGE_PATH" --appimage-extract-and-run > "$RUNNER_TEMP/appimage-gui.txt" 2>&1 &
+            pid=$!
+            trap "kill $pid 2>/dev/null || true" EXIT
+            for i in {1..35}; do
+              if ! kill -0 "$pid" 2>/dev/null; then cat "$RUNNER_TEMP/appimage-gui.txt"; exit 1; fi
+              if xwininfo -root -tree | grep -F "FaceShip 1.0.1 setup"; then exit 0; fi
+              sleep 1
+            done
+            cat "$RUNNER_TEMP/appimage-gui.txt"; exit 1'
+          (cd out && sha256sum "$IMAGE" > "$IMAGE.sha256")
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: faceship-linux-arm64-appimage
+          path: out/
+          if-no-files-found: error

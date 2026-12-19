@@ -1,0 +1,8 @@
+[Desktop Entry]
+Type=Application
+Name=FaceShip Setup
+Comment=Set up the FaceShip native recompilation
+Exec=faceship-setup
+Icon=faceship-setup
+Terminal=false
+Categories=Game;
