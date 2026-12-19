@@ -56,6 +56,8 @@ mod sdl;
 #[cfg(not(any(windows, target_os = "macos")))]
 use sdl as platform;
 
+#[cfg(target_os = "android")]
+pub(crate) use platform::android_window;
 pub use platform::{Display, create};
 use platform::{Platform, wake};
 

@@ -674,11 +674,14 @@ pub(crate) enum NativeWindow {
     /// The layer of the window's view (a `CAMetalLayer`).
     #[cfg(target_os = "macos")]
     Metal { layer: *mut c_void },
+    /// SDL window, queried for its current ANativeWindow whenever Vulkan recreates the surface.
+    #[cfg(target_os = "android")]
+    Android { sdl_window: usize },
     /// An X11 window on an Xlib connection (`Display*`).
-    #[cfg(not(any(windows, target_os = "macos")))]
+    #[cfg(not(any(windows, target_os = "macos", target_os = "android")))]
     Xlib { display: usize, window: u64 },
     /// A Wayland surface (`wl_surface*`) on its connection (`wl_display*`).
-    #[cfg(not(any(windows, target_os = "macos")))]
+    #[cfg(not(any(windows, target_os = "macos", target_os = "android")))]
     Wayland { display: usize, surface: usize },
 }
 
@@ -695,9 +698,11 @@ impl NativeWindow {
             NativeWindow::Win32 { .. } => ash::khr::win32_surface::NAME,
             #[cfg(target_os = "macos")]
             NativeWindow::Metal { .. } => ash::ext::metal_surface::NAME,
-            #[cfg(not(any(windows, target_os = "macos")))]
+            #[cfg(target_os = "android")]
+            NativeWindow::Android { .. } => ash::khr::android_surface::NAME,
+            #[cfg(not(any(windows, target_os = "macos", target_os = "android")))]
             NativeWindow::Xlib { .. } => ash::khr::xlib_surface::NAME,
-            #[cfg(not(any(windows, target_os = "macos")))]
+            #[cfg(not(any(windows, target_os = "macos", target_os = "android")))]
             NativeWindow::Wayland { .. } => ash::khr::wayland_surface::NAME,
         }
     }
@@ -715,12 +720,18 @@ impl NativeWindow {
                 let info = vk::MetalSurfaceCreateInfoEXT::default().layer(layer.cast_const());
                 unsafe { ash::ext::metal_surface::Instance::new(entry, instance).create_metal_surface(&info, None) }
             }
-            #[cfg(not(any(windows, target_os = "macos")))]
+            #[cfg(target_os = "android")]
+            NativeWindow::Android { sdl_window } => {
+                let window = crate::window::android_window(sdl_window)?;
+                let info = vk::AndroidSurfaceCreateInfoKHR::default().window(window.cast());
+                unsafe { ash::khr::android_surface::Instance::new(entry, instance).create_android_surface(&info, None) }
+            }
+            #[cfg(not(any(windows, target_os = "macos", target_os = "android")))]
             NativeWindow::Xlib { display, window } => {
                 let info = vk::XlibSurfaceCreateInfoKHR::default().dpy(display as *mut vk::Display).window(window as vk::Window);
                 unsafe { ash::khr::xlib_surface::Instance::new(entry, instance).create_xlib_surface(&info, None) }
             }
-            #[cfg(not(any(windows, target_os = "macos")))]
+            #[cfg(not(any(windows, target_os = "macos", target_os = "android")))]
             NativeWindow::Wayland { display, surface } => {
                 let info = vk::WaylandSurfaceCreateInfoKHR::default().display(display as *mut vk::wl_display).surface(surface as *mut vk::wl_surface);
                 unsafe { ash::khr::wayland_surface::Instance::new(entry, instance).create_wayland_surface(&info, None) }
@@ -945,7 +956,7 @@ fn load_vulkan() -> Result<Loader> {
     }
     #[cfg(not(target_os = "macos"))]
     {
-        let loader = if cfg!(windows) { "vulkan-1.dll" } else { "libvulkan.so.1" };
+        let loader = if cfg!(windows) { "vulkan-1.dll" } else if cfg!(target_os = "android") { "libvulkan.so" } else { "libvulkan.so.1" };
         unsafe { ash::Entry::load() }.map(|entry| Loader { entry }).map_err(|e| format!("the Vulkan loader ({loader}) is not available: {e}"))
     }
 }
@@ -1359,7 +1370,7 @@ impl Gpu {
             eprintln!("[render] the Khronos validation layer is not installed: going on without it");
             validation = false;
         }
-        let layers: Vec<*const i8> = if validation { vec![validation_layer.as_ptr()] } else { vec![] };
+        let layers: Vec<_> = if validation { vec![validation_layer.as_ptr()] } else { vec![] };
         // MoltenVK compiles its shaders for Metal with fast math, which the shaders' exact
         // rounding (NoContraction) cannot have: it is turned off, unless the player has set it.
         let fast_math_off: vk::Bool32 = vk::FALSE;

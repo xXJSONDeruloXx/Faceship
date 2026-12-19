@@ -120,6 +120,7 @@ struct Api {
     get_window_pixel_density: unsafe extern "C" fn(SdlWindow) -> f32,
     get_window_properties: unsafe extern "C" fn(SdlWindow) -> u32,
     get_pointer_property: unsafe extern "C" fn(u32, *const c_char, *mut c_void) -> *mut c_void,
+    #[cfg(not(target_os = "android"))]
     get_number_property: unsafe extern "C" fn(u32, *const c_char, i64) -> i64,
     show_window: unsafe extern "C" fn(SdlWindow) -> bool,
     hide_window: unsafe extern "C" fn(SdlWindow) -> bool,
@@ -163,6 +164,7 @@ impl Api {
             get_window_pixel_density: function!("SDL_GetWindowPixelDensity"),
             get_window_properties: function!("SDL_GetWindowProperties"),
             get_pointer_property: function!("SDL_GetPointerProperty"),
+            #[cfg(not(target_os = "android"))]
             get_number_property: function!("SDL_GetNumberProperty"),
             show_window: function!("SDL_ShowWindow"),
             hide_window: function!("SDL_HideWindow"),
@@ -446,7 +448,27 @@ fn set_icon(window: SdlWindow) {
     }
 }
 
-/// What Vulkan draws on: the window's Wayland surface, or its X11 window.
+/// SDL's documented SDL_PROP_WINDOW_ANDROID_WINDOW_POINTER. The windowing thread
+/// re-queries it after surface loss instead of caching a stale Android surface pointer.
+#[cfg(target_os = "android")]
+pub(crate) fn android_window(handle: usize) -> Result<*mut c_void, String> {
+    let api = api();
+    let props = unsafe { (api.get_window_properties)(handle as SdlWindow) };
+    let window = unsafe {
+        (api.get_pointer_property)(props, c"SDL.window.android.window".as_ptr(), std::ptr::null_mut())
+    };
+    if window.is_null() { Err("SDL's Android surface is not ready".into()) } else { Ok(window) }
+}
+
+#[cfg(target_os = "android")]
+fn surface_of(window: SdlWindow) -> Result<NativeWindow, String> {
+    let sdl_window = window as usize;
+    android_window(sdl_window)?;
+    Ok(NativeWindow::Android { sdl_window })
+}
+
+/// What desktop Vulkan draws on: Wayland or X11.
+#[cfg(not(target_os = "android"))]
 fn surface_of(window: SdlWindow) -> Result<NativeWindow, String> {
     let api = api();
     let props = unsafe { (api.get_window_properties)(window) };
@@ -532,6 +554,9 @@ pub fn create(options: Options) -> Result<(Display, FrameSink), String> {
     }
     let flags = unsafe { (api.get_window_flags)(window) };
     let on = unsafe { (api.get_display_for_window)(window) };
+    #[cfg(target_os = "android")]
+    let driver = "Android";
+    #[cfg(not(target_os = "android"))]
     let driver = if matches!(surface, NativeWindow::Wayland { .. }) { "Wayland" } else { "X11" };
     eprintln!("[window] SDL {} on {driver}, on {}", sb4_sdl::words(version), sb4_sdl::text_of(unsafe { (api.get_display_name)(on) }));
     // The desktop tells a window when it gets the focus and loses it, not that it opened without:
