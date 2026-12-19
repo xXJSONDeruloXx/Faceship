@@ -371,7 +371,25 @@ pub(crate) fn suggested_folder() -> PathBuf {
 /// The folder a player sees this program in: its own, or, for the setup program of macOS, which
 /// is an app (`<folder>/FaceShip Setup.app/Contents/MacOS/<program>`), the folder the app is in.
 pub(crate) fn program_folder() -> Option<PathBuf> {
-    folder_of_program(&std::env::current_exe().ok()?)
+    let exe = std::env::current_exe().ok()?;
+    #[cfg(target_os = "linux")]
+    if let (Some(image), Some(appdir)) = (std::env::var_os("APPIMAGE"), std::env::var_os("APPDIR")) {
+        if let Some(parent) = outer_appimage_folder(&exe, Path::new(&image), Path::new(&appdir)) {
+            return Some(parent);
+        }
+    }
+    folder_of_program(&exe)
+}
+
+#[cfg(any(target_os = "linux", test))]
+fn outer_appimage_folder(exe: &Path, image: &Path, appdir: &Path) -> Option<PathBuf> {
+    // The inner executable lives in the mount or extraction directory, not beside the user’s copy.
+    if image.is_absolute() && image.is_file() && appdir.is_absolute() &&
+        appdir != Path::new("/") && exe.starts_with(appdir) && !image.starts_with(appdir)
+    {
+        return image.parent().map(Path::to_path_buf);
+    }
+    None
 }
 
 fn folder_of_program(exe: &Path) -> Option<PathBuf> {

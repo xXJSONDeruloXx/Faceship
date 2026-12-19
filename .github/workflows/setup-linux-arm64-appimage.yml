@@ -1,8 +1,8 @@
-name: Linux ARM64 setup AppImage
+name: Linux ARM64 setup AppImage discovery candidate
 
 on:
   push:
-    branches: [linux-arm64-appimage]
+    branches: [linux-arm64-appimage-discovery]
   workflow_dispatch:
 
 permissions:
@@ -11,7 +11,7 @@ permissions:
 jobs:
   package:
     runs-on: ubuntu-24.04-arm
-    timeout-minutes: 20
+    timeout-minutes: 40
     env:
       LC_ALL: C.UTF-8
       ARCH: aarch64
@@ -33,21 +33,37 @@ jobs:
             libx11-xcb1 libvulkan1 mesa-vulkan-drivers
           work="$RUNNER_TEMP"
           curl -fLsS --retry 3 "https://github.com/xXJSONDeruloXx/Faceship/releases/download/$RELEASE/$STANDALONE" -o "$work/setup"
+          curl -fLsS --retry 3 "https://github.com/xXJSONDeruloXx/Faceship/releases/download/$RELEASE/$IMAGE" -o "$work/published.AppImage"
           curl -fLsS --retry 3 https://github.com/AppImage/appimagetool/releases/download/continuous/appimagetool-aarch64.AppImage -o "$work/appimagetool"
           curl -fLsS --retry 3 https://github.com/AppImage/type2-runtime/releases/download/continuous/runtime-aarch64 -o "$work/runtime"
           printf '%s  %s\n' \
+            ee244514f41cd567cf5aa7b7d04bf3a61e86b6cc8b04a292b590f92a3832f438 "$work/published.AppImage" \
             e443beecc808089fb25f39771296c32641ba859934512c86aa39f23eb0611272 "$work/setup" \
             d6a061996de690434996c2a523eafedd0a23780aaf02d69ce364537e71607e94 "$work/appimagetool" \
             9a72a744d221576c9347ec074243acc5c3c7568896b12714e0e82e9f0bf47900 "$work/runtime" | sha256sum -c
-          chmod 755 "$work/appimagetool"
+          chmod 755 "$work/appimagetool" "$work/setup" "$work/published.AppImage"
           readelf -h "$work/setup" | grep -E 'Machine:.*AArch64'
 
-      - name: Package the verified standalone setup
+      - name: Build the discovery candidate
+        run: |
+          set -euo pipefail
+          git archive --format=zip -o "$RUNNER_TEMP/source.zip" HEAD
+          export SB4_SETUP_SOURCE="$RUNNER_TEMP/source.zip"
+          rustup toolchain install 1.99.1 --profile minimal
+          cargo +1.99.1 build --release --locked -p sb4 --features gui
+          cargo +1.99.1 test --release --locked -p sb4 --features gui beside_the_program
+          install -m755 target/release/sb4 "$RUNNER_TEMP/candidate"
+          strip --strip-debug "$RUNNER_TEMP/candidate"
+          readelf -h "$RUNNER_TEMP/candidate" | grep -E 'Machine:.*AArch64'
+          glibc=$(readelf --version-info "$RUNNER_TEMP/candidate" | grep -Eo 'GLIBC_[0-9.]+' | sort -V | tail -1)
+          test "$(printf '%s\n%s\n' "$glibc" GLIBC_2.39 | sort -V | tail -1)" = GLIBC_2.39
+
+      - name: Package the verified candidate setup
         run: |
           set -euo pipefail
           app="$RUNNER_TEMP/FaceShip.AppDir"
           install -Dm755 packaging/appimage/AppRun "$app/AppRun"
-          install -Dm755 "$RUNNER_TEMP/setup" "$app/usr/bin/faceship-setup"
+          install -Dm755 "$RUNNER_TEMP/candidate" "$app/usr/bin/faceship-setup"
           install -Dm644 packaging/appimage/faceship-setup.desktop "$app/faceship-setup.desktop"
           install -Dm644 packaging/appimage/faceship-setup.svg "$app/faceship-setup.svg"
           install -Dm644 LICENSE "$app/usr/share/licenses/faceship/LICENSE"
@@ -64,7 +80,7 @@ jobs:
           (
             cd "$RUNNER_TEMP"
             "$IMAGE_PATH" --appimage-extract >/dev/null
-            cmp "$RUNNER_TEMP/setup" squashfs-root/usr/bin/faceship-setup
+            cmp "$RUNNER_TEMP/candidate" squashfs-root/usr/bin/faceship-setup
             test -f squashfs-root/usr/share/licenses/faceship/LICENSE
           )
           export HOME="$RUNNER_TEMP/empty-home" XDG_RUNTIME_DIR="$RUNNER_TEMP/gui-runtime"
@@ -81,10 +97,12 @@ jobs:
               sleep 1
             done
             cat "$RUNNER_TEMP/appimage-gui.txt"; exit 1'
+          python3 packaging/appimage/check-sibling.py "$RUNNER_TEMP/setup" \
+            "$RUNNER_TEMP/published.AppImage" "$IMAGE_PATH"
           (cd out && sha256sum "$IMAGE" > "$IMAGE.sha256")
 
       - uses: actions/upload-artifact@v4
         with:
-          name: faceship-linux-arm64-appimage
+          name: faceship-linux-arm64-appimage-discovery-candidate
           path: out/
           if-no-files-found: error
