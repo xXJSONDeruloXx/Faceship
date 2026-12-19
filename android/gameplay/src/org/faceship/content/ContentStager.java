@@ -108,6 +108,30 @@ public final class ContentStager {
         return path;
     }
 
+    /** Recheck the small boot/program identity after app updates before exposing a slot to runtime. */
+    public static Path verifiedCurrent(Path slots, Map<String, String> expected) throws IOException {
+        Path game = current(slots);
+        if (game == null || !expected.keySet().equals(REQUIRED)) throw new IOException("No matching content.");
+        long budget = 64L * 1024 * 1024;
+        byte[] buffer = new byte[64 * 1024];
+        for (String name : REQUIRED) {
+            Path file = game.resolve(name);
+            if (!Files.isRegularFile(file, LinkOption.NOFOLLOW_LINKS) || Files.size(file) == 0) {
+                throw new IOException("Missing identity file.");
+            }
+            MessageDigest digest = sha256();
+            try (InputStream in = Files.newInputStream(file)) {
+                for (int n; (n = in.read(buffer)) != -1;) {
+                    budget -= n;
+                    if (budget < 0) throw new IOException("Identity files exceed the launch verification limit.");
+                    digest.update(buffer, 0, n);
+                }
+            }
+            if (!hex(digest.digest()).equals(expected.get(name))) throw new IOException("Content does not match.");
+        }
+        return game;
+    }
+
     private static void checkCancelled(BooleanSupplier cancelled) throws InterruptedIOException {
         if (cancelled.getAsBoolean() || Thread.currentThread().isInterrupted()) {
             throw new InterruptedIOException("Content import was cancelled.");

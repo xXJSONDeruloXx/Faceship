@@ -18,22 +18,21 @@ python3 android/gameplay/content_stamp.py /path/to/staged --check local-content-
 PYTHONDONTWRITEBYTECODE=1 python3 -m unittest discover -s android/gameplay
 ```
 
-The Android document-tree adapter and staging core are ready to wire into
-an Activity. The adapter uses Android's [document picker API](https://developer.android.com/reference/android/provider/DocumentsContract),
+The setup screen uses Android's [document picker API](https://developer.android.com/reference/android/provider/DocumentsContract),
 and the copy requires the build's four matching identity hashes. It copies
 only `sys/` and `files/`, limits bytes, entries and nesting, checks
 cancellation, and atomically publishes a pointer to the completed slot. A
 previous complete slot stays intact if an import fails or is cancelled.
-The calling Activity should run imports off the UI thread, use a dedicated
-app-private content directory excluded from Android backup, check available
-space, serialize imports and keep saves/settings outside that directory.
-Remove an old content slot only after the runtime has released it.
+The setup screen serializes imports off the UI thread. Content, settings,
+and saves stay in app-private storage excluded from Android backup; saves
+and settings are outside disposable content slots. Old complete slots are
+retained; do not remove one while the runtime may still be using it.
 
-Next, supply the resulting filesystem path via `--disc`,
-and explicit app-private paths via `--nand` and `--settings`; do not
-reuse the desktop working-directory defaults. Verify a disposable save
-survives relaunch and offer export before making an uninstall or
-reinstall instructional workflow. The staging tests use synthetic files; they do not run the Android picker,
+At Play, the setup screen rechecks the identity against the APK's build
+stamp, then supplies absolute app-private paths via `--disc`, `--nand`,
+and `--settings`. Do not uninstall a real local build unless its saves
+have been exported separately; uninstall removes its app data. Save export
+is not implemented. The staging tests use synthetic files; they do not run the Android picker,
 export saves, compile the generated game, or test Android gameplay.
 
 ```sh
@@ -53,7 +52,37 @@ cargo rustc -p sb4-game --target aarch64-linux-android \
 Configure Cargo's Android linker and dependency toolchain with the Android
 NDK before building; see `android/renderer-smoke/build.sh` for an example.
 Android requires absolute `--disc`, `--nand`, and `--settings` paths. Create
-the app-private settings TOML before starting the runtime. The Android
-Activity that stages and validates content and supplies these paths is
-not implemented yet. A compile/link check with an empty synthetic guest
-table does not validate gameplay.
+the app-private settings TOML before starting the runtime. The setup Activity creates that TOML if missing. A compile/link
+check with an empty synthetic guest table does not validate gameplay.
+
+### Package locally, never publish
+
+Supply your own matching already-extracted folder, the stamp from before
+code generation, the ARM64 library from the private build, and SDL’s
+[official Android 3.4.0 archive](https://github.com/libsdl-org/SDL/releases/tag/release-3.4.0).
+Set `ANDROID_HOME`, `FACESHIP_KEYSTORE`, and `FACESHIP_KEY_ALIAS` for your
+local SDK and signing key. The signing tool prompts for the password.
+
+```sh
+bash android/gameplay/build-local-apk.sh /path/to/libmain.so \
+  /path/to/local-content-stamp.json /path/to/extracted \
+  /path/to/SDL3-devel-3.4.0-android.zip /absolute/path/FaceShip-local.apk
+```
+
+Install this APK only on your own device. The APK does not bundle the
+imported files but may contain local game-derived native code. Do not
+publish it, the build stamp, or the extracted folder. The app uses the
+system Vulkan driver and does not implement driver imports.
+
+### What was tested on Android
+
+A locally signed APK using the synthetic `tests/sdl-handoff.c` library
+ran on the Pocket FIT Elite. The system folder picker accepted the test
+folder, the app staged its synthetic files, and SDL passed the expected
+content, save, and settings paths. The test library wrote a dummy save
+and found it on the second launch. No game files or gameplay were tested.
+The fixture library is not the real game. To repeat the handoff check,
+use an extracted-tree fixture with nonempty synthetic files in `sys/`
+and `files/sample.txt` containing one line, `fixture only`, then stamp it
+with `content_stamp.py` before packaging. The fixture logs its result
+under `FaceShipSetupFixture`.

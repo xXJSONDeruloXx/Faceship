@@ -99,6 +99,13 @@ public final class ContentStagerTest {
         Path second = ContentStager.stage(slots, good, HASHES, () -> false);
         require(second.equals(ContentStager.current(slots)) && Files.isDirectory(first));
         require(!first.equals(second));
-        System.out.println("PASS complete replacement published without mutating the old slot");
+        require(second.equals(ContentStager.verifiedCurrent(slots, HASHES)));
+        Map<String, String> newBuild = new HashMap<>(HASHES);
+        newBuild.put("sys/boot.bin", HASH.replace('a', 'b'));
+        fails(IOException.class, () -> ContentStager.verifiedCurrent(slots, newBuild));
+        require(second.equals(ContentStager.current(slots)));
+        Files.write(second.resolve("sys/fst.bin"), new byte[] {1, 2, 3});
+        fails(IOException.class, () -> ContentStager.verifiedCurrent(slots, HASHES));
+        System.out.println("PASS replacement preserves old slot; changed build and altered identity cannot launch");
     }
 }
