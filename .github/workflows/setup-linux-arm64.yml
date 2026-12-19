@@ -1,0 +1,97 @@
+name: Linux ARM64 setup program
+
+on:
+  push:
+    branches: [linux-arm64]
+    paths: [".github/workflows/setup-linux-arm64.yml", "README.md", "Cargo.*", "crates/**", "tools/**", "launcher/**", "sb4.sh"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  setup:
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 45
+    env:
+      LC_ALL: C.UTF-8
+      CARGO_TERM_COLOR: never
+      RUST_TOOLCHAIN: 1.99.1
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: Prepare native ARM64 runner
+        run: |
+          set -euo pipefail
+          test "$(uname -m)" = aarch64
+          sudo apt-get update -q
+          sudo apt-get install -y -q --no-install-recommends \
+            binutils file unzip xvfb xauth x11-utils libxkbcommon0 libx11-xcb1 libvulkan1 mesa-vulkan-drivers
+          rustup toolchain install "$RUST_TOOLCHAIN" --profile minimal
+          rustc +"$RUST_TOOLCHAIN" -Vv | tee "$RUNNER_TEMP/rustc.txt"
+          grep -qx 'host: aarch64-unknown-linux-gnu' "$RUNNER_TEMP/rustc.txt"
+
+      - name: Build setup with the exact source snapshot
+        run: |
+          set -euo pipefail
+          git ls-files > "$RUNNER_TEMP/tracked.txt"
+          if grep -Ei '^extracted/|^game/(code|nand|content)/|\.(iso|wbfs|ciso|rvz|wia|dol|wii|key)$' "$RUNNER_TEMP/tracked.txt"; then
+            echo "Unexpected game-derived files in the source snapshot"; exit 1
+          fi
+          git archive --format=zip -o "$RUNNER_TEMP/source.zip" HEAD
+          unzip -tq "$RUNNER_TEMP/source.zip"
+          export SB4_SETUP_SOURCE="$RUNNER_TEMP/source.zip"
+          export RUSTFLAGS="--remap-path-prefix=$HOME/.cargo=cargo --remap-path-prefix=$PWD=FaceShip"
+          cargo +"$RUST_TOOLCHAIN" build --release --locked -p sb4 --features gui
+          cargo +"$RUST_TOOLCHAIN" test --release --locked -p sb4 --features gui toolchain::tests
+          cargo +"$RUST_TOOLCHAIN" test --release --locked -p sb4 --features gui libs::tests
+          name=FaceShip-Setup-v1.0.1-linux-arm64
+          mkdir -p out
+          install -m 755 target/release/sb4 "out/$name"
+          strip --strip-debug "out/$name"
+          cp "$RUNNER_TEMP/source.zip" out/FaceShip-v1.0.1-linux-arm64-source.zip
+          readelf -h "out/$name" | grep -E 'Machine:.*AArch64'
+          ldd "out/$name" | tee "$RUNNER_TEMP/ldd.txt"
+          ! grep -q 'not found' "$RUNNER_TEMP/ldd.txt"
+          glibc=$(readelf --version-info "out/$name" | grep -Eo 'GLIBC_[0-9.]+' | sort -V | tail -1)
+          test "$(printf '%s\n%s\n' "$glibc" GLIBC_2.39 | sort -V | tail -1)" = GLIBC_2.39
+          {
+            printf 'source_commit=%s\narchitecture=%s\nmax_glibc_symbol=%s\n' "$(git rev-parse HEAD)" "$(uname -m)" "$glibc"
+            cat "$RUNNER_TEMP/rustc.txt"
+          } | tee out/BUILDINFO.txt
+
+      - name: Smoke both command-line and setup window without game files
+        run: |
+          set -euo pipefail
+          name=FaceShip-Setup-v1.0.1-linux-arm64
+          export SETUP_EXE="$PWD/out/$name"
+          export HOME="$RUNNER_TEMP/empty-home"
+          mkdir -p "$HOME" "$RUNNER_TEMP/gui-runtime"
+          chmod 700 "$RUNNER_TEMP/gui-runtime"
+          export XDG_RUNTIME_DIR="$RUNNER_TEMP/gui-runtime"
+          "$SETUP_EXE" help > "$RUNNER_TEMP/setup-help.txt"
+          test -s "$RUNNER_TEMP/setup-help.txt"
+          xvfb-run -a -s "-screen 0 1280x800x24" bash -euo pipefail -c '
+            "$SETUP_EXE" > "$RUNNER_TEMP/setup-gui.txt" 2>&1 &
+            pid=$!
+            trap "kill $pid 2>/dev/null || true" EXIT
+            for i in {1..40}; do
+              if ! kill -0 "$pid" 2>/dev/null; then cat "$RUNNER_TEMP/setup-gui.txt"; exit 1; fi
+              if xwininfo -root -tree | grep -F "FaceShip 1.0.1 setup" > "$RUNNER_TEMP/setup-window.txt"; then
+                cat "$RUNNER_TEMP/setup-window.txt"
+                exit 0
+              fi
+              sleep 1
+            done
+            cat "$RUNNER_TEMP/setup-gui.txt"
+            exit 1'
+          cd out
+          sha256sum "$name" FaceShip-v1.0.1-linux-arm64-source.zip BUILDINFO.txt > SHA256SUMS.txt
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: faceship-linux-arm64-setup
+          path: out/
+          if-no-files-found: error
