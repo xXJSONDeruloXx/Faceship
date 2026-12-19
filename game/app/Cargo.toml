@@ -3,6 +3,21 @@ name = "sb4-game"
 version = "1.0.1"
 edition = "2024"
 
+[features]
+default = ["desktop"]
+desktop = []
+android-entry = []
+
+[[bin]]
+name = "sb4-game"
+path = "src/main.rs"
+required-features = ["desktop"]
+
+[lib]
+name = "main"
+crate-type = ["cdylib"]
+path = "src/android_lib.rs"
+
 [dependencies]
 sb4-code = { path = "../code/table" }
 sb4-runtime = { path = "../../crates/runtime" }

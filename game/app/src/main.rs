@@ -1,6 +1,7 @@
 //! The game executable: loads the game's code and boot state into guest memory, installs the
 //! console layer, and runs the recompiled entry point.
 
+#[cfg(not(all(target_os = "android", feature = "android-entry")))]
 #[macro_use(eprintln)]
 extern crate sb4_runtime;
 
@@ -140,7 +141,7 @@ enum When {
     Frame(u64),
 }
 
-fn parse_options() -> Result<Options, String> {
+fn parse_options(mut args: impl Iterator<Item = String>) -> Result<Options, String> {
     let mut options = Options {
         disc: None,
         nand: None,
@@ -209,7 +210,6 @@ fn parse_options() -> Result<Options, String> {
         from_launcher: None,
     };
     let (mut dump_every, mut dump_from, mut dump_to, mut dump_blend) = (60, 0, None, None);
-    let mut args = std::env::args().skip(1);
     while let Some(arg) = args.next() {
         let mut value = || args.next().ok_or_else(|| format!("{arg} needs a value"));
         match arg.as_str() {
@@ -1071,6 +1071,13 @@ impl sb4_render::MenuHost for MenuHost {
         self.sound.set_speed(speed);
     }
 
+    #[cfg(target_os = "android")]
+    fn restart(&self) -> i32 {
+        eprintln!("reopen the Android activity to restart the game");
+        0
+    }
+
+    #[cfg(not(target_os = "android"))]
     fn restart(&self) -> i32 {
         if let Some(launcher) = self.from_launcher.filter(|&launcher| process_runs(launcher)) {
             eprintln!("restarting: the launcher starts the game again");
@@ -1378,14 +1385,26 @@ impl Start {
     }
 }
 
+#[cfg(not(all(target_os = "android", feature = "android-entry")))]
 fn main() -> ExitCode {
-    let options = match parse_options() {
+    run_game(std::env::args().skip(1))
+}
+
+pub(crate) fn run_game(args: impl Iterator<Item = String>) -> ExitCode {
+    let options = match parse_options(args) {
         Ok(o) => o,
         Err(e) => {
             eprintln!("error: {e}\nusage: sb4-game [--settings <file>] [--press <button>@<s>|<button>@f<frame> (button: A B 1 2 + - UP DOWN LEFT RIGHT Z C SPIN)]... [--point <x>,<y>@f<frame>]... [--stick <x>,<y>@f<frame>]... [--hold <button>:<frames>@f<frame>]... [--point2 <x>,<y>@f<frame>]... [--hold2 <button>:<frames>@f<frame>]... [--leave2 f<frame>] [--stage <galaxy>[:<scenario>][@f<main loop frame>]] [--place <x>,<y>,<z>@f<frame>]... [--trace-mario <frame>[-<last>]] [--disc <folder with sys and files>] [--nand <dir>] [--timeout <s>] [--headless] [--mute] [--sound] [--dump-audio <file.wav>] [--scale <0.25-8>] [--vsync] [--dump-frames <dir> [--dump-every <n>] [--dump-from <frame>] [--dump-to <frame>] [--dump-blend <0-1>]] [--replay <folder|file.dff>] [--vk-validation] [--background] [--frame-log <file.csv>] [--trace-gx <frame>[-<last>]] [--trace-panes <frame>[-<last>]] [--aspect <w:h>] [--window <w>x<h>] [--overlay <off|fps|dev>] [--from-launcher <launcher's process id>] [-v|-vv|-q]");
             return ExitCode::FAILURE;
         }
     };
+    #[cfg(target_os = "android")]
+    if [&options.disc, &options.nand, &options.settings].into_iter()
+        .any(|path| !path.as_deref().is_some_and(Path::is_absolute))
+    {
+        eprintln!("Android requires explicit absolute --disc, --nand and --settings paths");
+        return ExitCode::FAILURE;
+    }
     sb4_hw::diag::VERBOSITY.store(options.verbosity, std::sync::atomic::Ordering::Relaxed);
     sb4_hw::diag::milestone("arguments read");
 

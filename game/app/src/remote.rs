@@ -491,7 +491,7 @@ fn finish_speaker_commands(c: &mut Cpu, chan: u32) {
     let done = link(chan).finish(Instant::now());
     for done in done {
         if done.silenced {
-            crate::speaker_clear(chan);
+            super::speaker_clear(chan);
         }
         if done.callback != 0 {
             call_guest(c, done.callback, chan, ERR_NONE);
@@ -535,7 +535,7 @@ pub fn hle_wpad_can_send_stream_data(c: &mut Cpu) {
     }
     let chan = c.r[3];
     let streaming = link(chan).streaming();
-    c.r[3] = (streaming && crate::speaker_backlog(chan) < MAX_BACKLOG) as u32;
+    c.r[3] = (streaming && super::speaker_backlog(chan) < MAX_BACKLOG) as u32;
 }
 
 /// `WENCGetEncodeData(info, first, pcm, samples, out)`: the game encodes each 40-sample
@@ -573,7 +573,7 @@ pub fn hle_wpad_send_stream_data(c: &mut Cpu) {
         Some(samples) => {
             // The remote's volume register is set from the console's speaker volume.
             let gain = c.mem.r8(SPEAKER_VOLUME) as f32 / 127.0;
-            crate::speaker_push(chan, &samples, SPEAKER_RATE, gain);
+            super::speaker_push(chan, &samples, SPEAKER_RATE, gain);
             ERR_NONE
         }
         None => ERR_NOT_SENT,

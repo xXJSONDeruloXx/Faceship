@@ -27,3 +27,21 @@ reuse the desktop working-directory defaults. Verify a disposable save
 survives relaunch and offer export before making an uninstall or
 reinstall instructional workflow. This preflight does not stage files,
 export saves, compile the generated game, or test Android gameplay.
+
+The optional `android-entry` game feature builds an SDLActivity-compatible
+ARM64 shared library from the same game code, without changing the default
+desktop executable:
+
+```sh
+# In game/, with the generated code present only in this private checkout:
+cargo rustc -p sb4-game --target aarch64-linux-android \
+  --no-default-features --features android-entry --lib -- -Clink-arg=-Wl,-z,max-page-size=16384
+```
+
+Configure Cargo's Android linker and dependency toolchain with the Android
+NDK before building; see `android/renderer-smoke/build.sh` for an example.
+Android requires absolute `--disc`, `--nand`, and `--settings` paths. Create
+the app-private settings TOML before starting the runtime. The Android
+Activity that stages and validates content and supplies these paths is
+not implemented yet. A compile/link check with an empty synthetic guest
+table does not validate gameplay.

@@ -873,9 +873,9 @@ mod fault {
 
     /// The address a fault touched.
     unsafe fn fault_address(info: *mut libc::siginfo_t) -> usize {
-        #[cfg(target_os = "linux")]
+        #[cfg(any(target_os = "linux", target_os = "android"))]
         return unsafe { (*info).si_addr() } as usize;
-        #[cfg(not(target_os = "linux"))]
+        #[cfg(not(any(target_os = "linux", target_os = "android")))]
         return unsafe { (*info).si_addr } as usize;
     }
 
