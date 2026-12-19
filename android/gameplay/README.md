@@ -18,15 +18,27 @@ python3 android/gameplay/content_stamp.py /path/to/staged --check local-content-
 PYTHONDONTWRITEBYTECODE=1 python3 -m unittest discover -s android/gameplay
 ```
 
-Next integration steps: select the existing extracted folder through
-Android's document picker, stage it to a disposable directory and switch
-to it only after validation. Leave a prior complete copy intact on
-cancel or failure. Supply the resulting filesystem path via `--disc`,
+The Android document-tree adapter and staging core are ready to wire into
+an Activity. The adapter uses Android's [document picker API](https://developer.android.com/reference/android/provider/DocumentsContract),
+and the copy requires the build's four matching identity hashes. It copies
+only `sys/` and `files/`, limits bytes, entries and nesting, checks
+cancellation, and atomically publishes a pointer to the completed slot. A
+previous complete slot stays intact if an import fails or is cancelled.
+The calling Activity should run imports off the UI thread, use a dedicated
+app-private content directory excluded from Android backup, check available
+space, serialize imports and keep saves/settings outside that directory.
+Remove an old content slot only after the runtime has released it.
+
+Next, supply the resulting filesystem path via `--disc`,
 and explicit app-private paths via `--nand` and `--settings`; do not
 reuse the desktop working-directory defaults. Verify a disposable save
 survives relaunch and offer export before making an uninstall or
-reinstall instructional workflow. This preflight does not stage files,
+reinstall instructional workflow. The staging tests use synthetic files; they do not run the Android picker,
 export saves, compile the generated game, or test Android gameplay.
+
+```sh
+ANDROID_HOME=/path/to/android/sdk bash android/gameplay/test-staging.sh
+```
 
 The optional `android-entry` game feature builds an SDLActivity-compatible
 ARM64 shared library from the same game code, without changing the default
