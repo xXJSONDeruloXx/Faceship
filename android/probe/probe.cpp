@@ -35,6 +35,16 @@ Java_org_faceship_probe_ProbeActivity_inspectSurface(JNIEnv* env, jclass, jobjec
     if (!window) return env->NewStringUTF("No Android window");
 
     const char* extensions[] = {VK_KHR_SURFACE_EXTENSION_NAME, VK_KHR_ANDROID_SURFACE_EXTENSION_NAME};
+    uint32_t extensionCount = 0;
+    auto status = vkEnumerateInstanceExtensionProperties(nullptr, &extensionCount, nullptr);
+    if (status != VK_SUCCESS) return error(env, "vkEnumerateInstanceExtensionProperties", status);
+    std::vector<VkExtensionProperties> instanceExtensions(extensionCount);
+    if (extensionCount) status = vkEnumerateInstanceExtensionProperties(
+        nullptr, &extensionCount, instanceExtensions.data());
+    if (status != VK_SUCCESS) return error(env, "vkEnumerateInstanceExtensionProperties", status);
+    bool directLoader = false;
+    for (uint32_t i = 0; i < extensionCount; ++i)
+        directLoader |= std::strcmp(instanceExtensions[i].extensionName, VK_LUNARG_DIRECT_DRIVER_LOADING_EXTENSION_NAME) == 0;
     VkApplicationInfo app{};
     app.sType = VK_STRUCTURE_TYPE_APPLICATION_INFO;
     app.pApplicationName = "FaceShip Vulkan Probe";
@@ -49,7 +59,7 @@ Java_org_faceship_probe_ProbeActivity_inspectSurface(JNIEnv* env, jclass, jobjec
     create.enabledExtensionCount = 2;
     create.ppEnabledExtensionNames = extensions;
     Instance instance;
-    auto status = vkCreateInstance(&create, nullptr, &instance.handle);
+    status = vkCreateInstance(&create, nullptr, &instance.handle);
     if (status != VK_SUCCESS) return error(env, "vkCreateInstance", status);
 
     VkAndroidSurfaceCreateInfoKHR windowInfo{};
@@ -131,11 +141,12 @@ Java_org_faceship_probe_ProbeActivity_inspectSurface(JNIEnv* env, jclass, jobjec
             char text[1024];
             std::snprintf(text, sizeof text,
                 "%s\nVulkan %u.%u.%u; %s (0x%08x)\nAndroid queue %u; %u formats, %u modes"
-                "\nFaceShip graphics prerequisites: %s\nStock frame present result: %d",
+                "\nFaceShip graphics prerequisites: %s\nStock frame present result: %d"
+                "\nStandard direct driver extension: %s",
                 properties.deviceName, VK_API_VERSION_MAJOR(properties.apiVersion),
                 VK_API_VERSION_MINOR(properties.apiVersion), VK_API_VERSION_PATCH(properties.apiVersion),
                 driverName, properties.driverVersion, q, formats, modes,
-                missing.empty() ? "met" : missing.c_str(), int(frame));
+                missing.empty() ? "met" : missing.c_str(), int(frame), directLoader ? "available" : "not advertised");
             return env->NewStringUTF(text);
         }
     }

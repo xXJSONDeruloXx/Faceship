@@ -28,3 +28,9 @@ window, and validate per-app, opt-in driver loading separately. Keep the
 system driver as default. Playable builds have a separate user-owned,
 already-extracted game-input requirement; this probe does not accept game
 input at all.
+
+The diagnostics also report whether the stock loader advertises
+[VK_LUNARG_direct_driver_loading](https://registry.khronos.org/vulkan/specs/latest/man/html/VK_LUNARG_direct_driver_loading.html).
+The probe does not enable it, load any imported binary, or change system
+settings. An advertised extension is a precondition, not a compatibility
+result for any particular driver archive.
