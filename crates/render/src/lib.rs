@@ -43,7 +43,7 @@ use sb4_gx::FrameSink;
 /// The renderer's settings as the game starts with them when nothing else is said, for the
 /// examples that open a window or a layer of their own (`gpu_probe`, `window_smoke`).
 #[doc(hidden)]
-#[cfg(target_os = "macos")]
+#[cfg(any(target_os = "macos", target_os = "android"))]
 pub fn example_settings() -> Settings {
     use sb4_settings::{FrameGeneration, FramerateCap, Reflex, TextureFilter, UpscaleQuality, Upscaler, Vsync};
     Settings {

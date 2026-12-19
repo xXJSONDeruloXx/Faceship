@@ -1156,6 +1156,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "faceship-android-smoke"
+version = "1.0.1"
+dependencies = [
+ "sb4-gx",
+ "sb4-render",
+ "sb4-settings",
+]
+
+[[package]]
 name = "fastrand"
 version = "2.5.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"

@@ -1,0 +1,15 @@
+[package]
+name = "faceship-android-smoke"
+edition.workspace = true
+version.workspace = true
+license.workspace = true
+publish = false
+
+[lib]
+name = "main"
+crate-type = ["cdylib"]
+
+[target.'cfg(target_os = "android")'.dependencies]
+sb4-render = { path = "../../crates/render" }
+sb4-settings = { path = "../../crates/settings" }
+sb4-gx = { path = "../../crates/gx" }
