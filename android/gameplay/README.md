@@ -1,0 +1,29 @@
+# Local gameplay packaging preflight
+
+The open-source Android renderer test does not link the generated
+`sb4-code` crate. A stock APK with a file picker cannot run the game.
+Keep any game-derived source, linked executable and imported assets
+local to the owner. Public artifacts contain no game files.
+
+The expected private build pairs two things from the same already-extracted,
+user-owned folder: the generated native code and the matching content root.
+Record a local identity stamp before generation, and check the same stamp
+again immediately before building and before accepting the staged content.
+This preflight checks the required files and program/boot identity only;
+it does not authenticate every data asset or prove the game will run.
+
+```sh
+python3 android/gameplay/content_stamp.py /path/to/extracted > local-content-stamp.json
+python3 android/gameplay/content_stamp.py /path/to/staged --check local-content-stamp.json
+PYTHONDONTWRITEBYTECODE=1 python3 -m unittest discover -s android/gameplay
+```
+
+Next integration steps: select the existing extracted folder through
+Android's document picker, stage it to a disposable directory and switch
+to it only after validation. Leave a prior complete copy intact on
+cancel or failure. Supply the resulting filesystem path via `--disc`,
+and explicit app-private paths via `--nand` and `--settings`; do not
+reuse the desktop working-directory defaults. Verify a disposable save
+survives relaunch and offer export before making an uninstall or
+reinstall instructional workflow. This preflight does not stage files,
+export saves, compile the generated game, or test Android gameplay.
