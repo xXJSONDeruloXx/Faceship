@@ -5,7 +5,7 @@ Vulkan renderer and its own launcher. Every PowerPC function in the game's execu
 translated ahead of time into Rust and runs natively against a Rust reimplementation of the
 console: no emulator core, no interpreter, no JIT.
 
-> **Experimental Linux ARM64 fork build.** This branch adds a native AArch64 setup program for glibc Linux, based on upstream v1.0.1. It is not an Android APK. The installer and corresponding source are published in this fork’s Releases. Bring your own already-extracted game files; no game binary, game assets, game data or keys are distributed here. Linux ARM64 gameplay is not yet verified.
+> **Experimental Linux ARM64 fork build.** This branch adds a native AArch64 setup program for glibc Linux, based on upstream v1.0.1. It is not an Android APK. The installer and corresponding source are published in this fork’s Releases. Bring your own already-extracted game files; no game binary, game assets, game data or keys are distributed here. Linux ARM64 gameplay is not yet verified. For X11, ensure the XKB runtime is installed (on Ubuntu/Debian: `libxkbcommon-x11-0` and `libxcb-xkb1`).
 
 **Version 1.0.1.** Windows is the main platform, and the one the game has been played on. The
 Linux and macOS ports are experimental: on Linux a contributor has run the title screen and the
