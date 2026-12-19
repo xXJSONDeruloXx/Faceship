@@ -4,6 +4,9 @@
 #include <jni.h>
 #include <vulkan/vulkan.h>
 #include <cstdio>
+#include <cstring>
+#include <string>
+#include "present.h"
 #include <memory>
 #include <vector>
 
@@ -35,7 +38,11 @@ Java_org_faceship_probe_ProbeActivity_inspectSurface(JNIEnv* env, jclass, jobjec
     VkApplicationInfo app{};
     app.sType = VK_STRUCTURE_TYPE_APPLICATION_INFO;
     app.pApplicationName = "FaceShip Vulkan Probe";
-    app.apiVersion = VK_API_VERSION_1_0;
+    uint32_t loaderApi = VK_API_VERSION_1_0;
+    const auto version = reinterpret_cast<PFN_vkEnumerateInstanceVersion>(
+        vkGetInstanceProcAddr(VK_NULL_HANDLE, "vkEnumerateInstanceVersion"));
+    if (version) version(&loaderApi);
+    app.apiVersion = loaderApi >= VK_API_VERSION_1_3 ? VK_API_VERSION_1_3 : loaderApi;
     VkInstanceCreateInfo create{};
     create.sType = VK_STRUCTURE_TYPE_INSTANCE_CREATE_INFO;
     create.pApplicationInfo = &app;
@@ -77,12 +84,58 @@ Java_org_faceship_probe_ProbeActivity_inspectSurface(JNIEnv* env, jclass, jobjec
                 !formats || !modes) continue;
             VkPhysicalDeviceProperties properties{};
             vkGetPhysicalDeviceProperties(device, &properties);
-            char text[512];
+            const bool vulkan13 = app.apiVersion >= VK_API_VERSION_1_3 &&
+                                  properties.apiVersion >= VK_API_VERSION_1_3;
+            const char* driverName = "unavailable";
+            VkPhysicalDeviceDriverProperties driver{};
+            VkPhysicalDeviceVulkan13Features v13{};
+            VkPhysicalDeviceFeatures2 features{};
+            if (vulkan13) {
+                driver.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_DRIVER_PROPERTIES;
+                VkPhysicalDeviceProperties2 extended{};
+                extended.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PROPERTIES_2;
+                extended.pNext = &driver;
+                const auto getProps = reinterpret_cast<PFN_vkGetPhysicalDeviceProperties2>(
+                    vkGetInstanceProcAddr(instance.handle, "vkGetPhysicalDeviceProperties2"));
+                const auto getFeatures = reinterpret_cast<PFN_vkGetPhysicalDeviceFeatures2>(
+                    vkGetInstanceProcAddr(instance.handle, "vkGetPhysicalDeviceFeatures2"));
+                if (getProps) { getProps(device, &extended); driverName = driver.driverName; }
+                v13.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_3_FEATURES;
+                features.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FEATURES_2;
+                features.pNext = &v13;
+                if (getFeatures) getFeatures(device, &features);
+            }
+            uint32_t n = 0;
+            status = vkEnumerateDeviceExtensionProperties(device, nullptr, &n, nullptr);
+            if (status != VK_SUCCESS) return error(env, "vkEnumerateDeviceExtensionProperties", status);
+            std::vector<VkExtensionProperties> names(n);
+            if (n) status = vkEnumerateDeviceExtensionProperties(device, nullptr, &n, names.data());
+            if (status != VK_SUCCESS) return error(env, "vkEnumerateDeviceExtensionProperties", status);
+            bool swapchain = false, push = false;
+            for (uint32_t i = 0; i < n; ++i) {
+                swapchain |= std::strcmp(names[i].extensionName, VK_KHR_SWAPCHAIN_EXTENSION_NAME) == 0;
+                push |= std::strcmp(names[i].extensionName, VK_KHR_PUSH_DESCRIPTOR_EXTENSION_NAME) == 0;
+            }
+            std::string missing;
+            const auto need = [&](bool present, const char* name) {
+                if (!present) { if (!missing.empty()) missing += ", "; missing += name; }
+            };
+            need(vulkan13, "Vulkan 1.3");
+            need(features.features.dualSrcBlend, "dual-source blending");
+            need(features.features.samplerAnisotropy, "anisotropy");
+            need(swapchain, "swapchain");
+            need(push, "push descriptors");
+            need(v13.dynamicRendering, "dynamic rendering");
+            need(v13.synchronization2, "synchronization2");
+            const auto frame = swapchain ? presentProbeFrame(device, q, target.handle) : VK_ERROR_EXTENSION_NOT_PRESENT;
+            char text[1024];
             std::snprintf(text, sizeof text,
-                "%s\nVulkan %u.%u.%u; driver 0x%08x; vendor 0x%04x\nAndroid surface: graphics/present queue %u, %u formats, %u modes",
+                "%s\nVulkan %u.%u.%u; %s (0x%08x)\nAndroid queue %u; %u formats, %u modes"
+                "\nFaceShip graphics prerequisites: %s\nStock frame present result: %d",
                 properties.deviceName, VK_API_VERSION_MAJOR(properties.apiVersion),
                 VK_API_VERSION_MINOR(properties.apiVersion), VK_API_VERSION_PATCH(properties.apiVersion),
-                properties.driverVersion, properties.vendorID, q, formats, modes);
+                driverName, properties.driverVersion, q, formats, modes,
+                missing.empty() ? "met" : missing.c_str(), int(frame));
             return env->NewStringUTF(text);
         }
     }

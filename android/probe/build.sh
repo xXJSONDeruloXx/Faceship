@@ -15,7 +15,7 @@ esac
 cc="$ndk/toolchains/llvm/prebuilt/$host/bin/aarch64-linux-android26-clang++"
 mkdir -p build/classes build/dex build/lib/arm64-v8a
 "$cc" -std=c++17 -Wall -Wextra -Werror -O2 -shared -static-libstdc++ \
-    probe.cpp -Wl,-z,max-page-size=16384 -lvulkan -landroid -o build/lib/arm64-v8a/libfaceship_probe.so
+    probe.cpp present.cpp -Wl,-z,max-page-size=16384 -lvulkan -landroid -o build/lib/arm64-v8a/libfaceship_probe.so
 javac --release 8 -classpath "$platform" -d build/classes src/org/faceship/probe/ProbeActivity.java
 "$tools/d8" --lib "$platform" --min-api 26 --output build/dex build/classes/org/faceship/probe/ProbeActivity.class
 rm -f build/unsigned.apk build/aligned.apk

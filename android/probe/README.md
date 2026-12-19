@@ -2,7 +2,7 @@
 
 This standalone ARM64 APK validates the Android Activity and native Vulkan
 surface used as the starting point for an Android port. It does **not** start
-the game, draw a swapchain frame, or import a driver. It has no game code or
+the game or import a driver. It can submit a single solid-color Vulkan frame. It has no game code or
 assets, internet permission, storage permissions, or system modifications.
 
 ## Build and check
@@ -15,12 +15,15 @@ and verifies the signature and alignment. It does not publish the APK.
 
 Install `android/probe/build/faceship-probe.apk` on an available ARM64 Android
 test device. Open **FaceShip Vulkan Probe**. The report should show the GPU,
-Vulkan and driver versions, and at least one surface format and present mode.
+Vulkan and driver versions, surface formats, and the renderer prerequisites.
+`Stock frame present result: 0` means Vulkan accepted the one-shot frame;
+confirm its visibility separately. The probe uses transfer clear, which can
+be unsupported even when a game can render through color attachments.
 The same report is written to the `FaceShipProbe` log tag. Background and
 reopen the app to check that it can inspect a recreated surface. A device
 without a compatible queue reports that fact rather than trying another driver.
 
-Next: present a test frame, connect FaceShip's Ash renderer to the Android
+Next: verify presentation on a handheld and connect FaceShip's Ash renderer to the Android
 window, and validate per-app, opt-in driver loading separately. Keep the
 system driver as default. Playable builds have a separate user-owned,
 already-extracted game-input requirement; this probe does not accept game

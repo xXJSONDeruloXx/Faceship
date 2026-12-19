@@ -9,11 +9,16 @@ import android.view.SurfaceHolder;
 import android.view.SurfaceView;
 import android.widget.LinearLayout;
 import android.widget.TextView;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
 
 public final class ProbeActivity extends Activity implements SurfaceHolder.Callback {
     static { System.loadLibrary("faceship_probe"); }
 
     private TextView result;
+    private final ExecutorService graphics = Executors.newSingleThreadExecutor();
+    private volatile int surfaceGeneration;
+    private int width, height;
     private static native String inspectSurface(Surface surface);
 
     @Override public void onCreate(Bundle state) {
@@ -31,9 +36,28 @@ public final class ProbeActivity extends Activity implements SurfaceHolder.Callb
 
     @Override public void surfaceCreated(SurfaceHolder holder) {}
     @Override public void surfaceChanged(SurfaceHolder holder, int format, int width, int height) {
-        String report = inspectSurface(holder.getSurface());
-        Log.i("FaceShipProbe", report);
-        result.setText("Stock Vulkan driver\n" + report);
+        if (this.width == width && this.height == height) return;
+        this.width = width;
+        this.height = height;
+        int request = ++surfaceGeneration;
+        Surface surface = holder.getSurface();
+        graphics.execute(() -> {
+            if (request != surfaceGeneration || !surface.isValid()) return;
+            String report = inspectSurface(surface);
+            runOnUiThread(() -> {
+                if (request != surfaceGeneration) return;
+                Log.i("FaceShipProbe", report);
+                result.setText("Stock Vulkan driver\n" + report);
+            });
+        });
     }
-    @Override public void surfaceDestroyed(SurfaceHolder holder) {}
+    @Override public void surfaceDestroyed(SurfaceHolder holder) {
+        ++surfaceGeneration;
+        width = height = 0;
+    }
+    @Override protected void onDestroy() {
+        ++surfaceGeneration;
+        graphics.shutdown();
+        super.onDestroy();
+    }
 }
