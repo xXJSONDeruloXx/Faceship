@@ -24,6 +24,7 @@ pub struct Shader {
     pub sources: Vec<PathBuf>,
     pub defines: &'static [&'static str],
     pub spv: PathBuf,
+    pub entry: Option<(&'static str, naga::ShaderStage)>,
 }
 
 impl Shader {
@@ -44,9 +45,24 @@ pub fn shaders() -> Vec<Shader> {
     let dir = shader_dir();
     let mut list: Vec<Shader> = ["uber", "copy", "overlay", "egui", "present", "moved", "denoise"]
         .iter()
-        .map(|name| Shader { sources: vec![dir.join(format!("{name}.wgsl"))], defines: &[], spv: dir.join(format!("{name}.spv")) })
+        .map(|name| Shader { sources: vec![dir.join(format!("{name}.wgsl"))], defines: &[], spv: dir.join(format!("{name}.spv")), entry: None })
         .collect();
-    list.push(Shader { sources: vec![dir.join("uber.wgsl"), dir.join("pathtrace.wgsl")], defines: &["PATHTRACE"], spv: dir.join("pathtrace.spv") });
+    list.push(Shader { sources: vec![dir.join("uber.wgsl"), dir.join("pathtrace.wgsl")], defines: &["PATHTRACE"], spv: dir.join("pathtrace.spv"), entry: None });
+    // Some Android drivers reject the combined copy module; compile the same WGSL one stage at a time.
+    for (name, stage) in [
+        ("vs_copy", naga::ShaderStage::Vertex),
+        ("fs_copy_color", naga::ShaderStage::Fragment),
+        ("fs_copy_depth", naga::ShaderStage::Fragment),
+        ("fs_show", naga::ShaderStage::Fragment),
+        ("fs_read", naga::ShaderStage::Fragment),
+    ] {
+        list.push(Shader {
+            sources: vec![dir.join("copy.wgsl")],
+            defines: &[],
+            spv: dir.join(format!("android-copy-{name}.spv")),
+            entry: Some((name, stage)),
+        });
+    }
     list
 }
 
@@ -84,7 +100,7 @@ pub fn preprocess(text: &str, defines: &[&str]) -> Result<String, String> {
     Ok(out)
 }
 
-pub fn compile(source: &str) -> Result<Vec<u8>, String> {
+fn compile(source: &str, entry: Option<(&str, naga::ShaderStage)>) -> Result<Vec<u8>, String> {
     let module = naga::front::wgsl::parse_str(source).map_err(|e| e.emit_to_string(source))?;
     let info = naga::valid::Validator::new(naga::valid::ValidationFlags::all(), naga::valid::Capabilities::all())
         .validate(&module)
@@ -99,7 +115,11 @@ pub fn compile(source: &str) -> Result<Vec<u8>, String> {
         fake_missing_bindings: true,
         ..Default::default()
     };
-    let words = naga::back::spv::write_vec(&module, &info, &options, None).map_err(|e| e.to_string())?;
+    let pipeline = entry.map(|(name, stage)| naga::back::spv::PipelineOptions {
+        shader_stage: stage,
+        entry_point: name.into(),
+    });
+    let words = naga::back::spv::write_vec(&module, &info, &options, pipeline.as_ref()).map_err(|e| e.to_string())?;
     let words = array_sample_mask(words);
     let words = indexing_capabilities(words);
     let words = specialisation_constants(words, fused)?;
@@ -357,7 +377,7 @@ fn main() {
     let mut failed = false;
     for shader in shaders() {
         let wgsl = shader.sources.iter().map(|s| s.display().to_string()).collect::<Vec<_>>().join(" + ");
-        match shader.source().and_then(|source| compile(&source)) {
+        match shader.source().and_then(|source| compile(&source, shader.entry)) {
             Ok(bytes) => {
                 std::fs::write(&shader.spv, &bytes).unwrap_or_else(|e| panic!("{}: {e}", shader.spv.display()));
                 println!("{wgsl} -> {} ({} bytes)", shader.spv.display(), bytes.len());
@@ -380,7 +400,7 @@ mod tests {
     #[test]
     fn compiled_shaders_are_up_to_date() {
         for shader in shaders() {
-            let fresh = compile(&shader.source().unwrap()).unwrap();
+            let fresh = compile(&shader.source().unwrap(), shader.entry).unwrap();
             let saved = std::fs::read(&shader.spv).unwrap_or_default();
             assert!(fresh == saved, "{} is stale: run `cargo run -p sb4-shaders`", shader.spv.display());
         }

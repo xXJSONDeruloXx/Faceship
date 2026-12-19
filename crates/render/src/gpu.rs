@@ -511,6 +511,16 @@ pub fn pick_format(offered: &[vk::SurfaceFormatKHR], wanted: Wanted, scrgb_first
     }
 }
 
+// Keep desktop opaque when offered; Android surfaces can be inherit-only.
+fn swapchain_composite_alpha(supported: vk::CompositeAlphaFlagsKHR) -> Option<vk::CompositeAlphaFlagsKHR> {
+    [
+        vk::CompositeAlphaFlagsKHR::OPAQUE,
+        vk::CompositeAlphaFlagsKHR::INHERIT,
+        vk::CompositeAlphaFlagsKHR::PRE_MULTIPLIED,
+        vk::CompositeAlphaFlagsKHR::POST_MULTIPLIED,
+    ].into_iter().find(|mode| supported.contains(*mode))
+}
+
 /// How many images a swapchain asks for, from the least and most the surface allows (`max` 0:
 /// no most). One more than the least, so that the game need not wait for the screen to let an
 /// image go; with `fewest` (the Mac's low latency), two where the surface allows, so that no
@@ -2003,6 +2013,8 @@ impl Gpu {
         // time the game goes to the background and back. A framed window is left to the driver:
         // asking there only makes presenting slower.
         let mut composed = vk::SurfaceFullScreenExclusiveInfoEXT::default().full_screen_exclusive(vk::FullScreenExclusiveEXT::DISALLOWED);
+        let alpha = swapchain_composite_alpha(caps.supported_composite_alpha)
+            .ok_or("surface reports no supported swapchain alpha mode")?;
         let mut info = vk::SwapchainCreateInfoKHR::default()
             .surface(self.surface)
             .min_image_count(count)
@@ -2013,7 +2025,7 @@ impl Gpu {
             .image_usage(vk::ImageUsageFlags::TRANSFER_DST | vk::ImageUsageFlags::COLOR_ATTACHMENT | read)
             .image_sharing_mode(vk::SharingMode::EXCLUSIVE)
             .pre_transform(caps.current_transform)
-            .composite_alpha(vk::CompositeAlphaFlagsKHR::OPAQUE)
+            .composite_alpha(alpha)
             .present_mode(mode)
             .clipped(true)
             .old_swapchain(old_handle);
@@ -2465,6 +2477,15 @@ mod tests {
         assert!(!radv_dynamic_depth_crash(radv, mesa(3, 2)));
         assert!(!radv_dynamic_depth_crash(radv, mesa(2, 8)));
         assert!(!radv_dynamic_depth_crash(vk::DriverId::AMD_PROPRIETARY, mesa(3, 1)));
+    }
+
+    #[test]
+    fn swapchain_alpha_preserves_opaque_and_accepts_android_inherit_only() {
+        use vk::CompositeAlphaFlagsKHR as A;
+        assert_eq!(swapchain_composite_alpha(A::OPAQUE | A::INHERIT), Some(A::OPAQUE));
+        assert_eq!(swapchain_composite_alpha(A::INHERIT), Some(A::INHERIT));
+        assert_eq!(swapchain_composite_alpha(A::POST_MULTIPLIED), Some(A::POST_MULTIPLIED));
+        assert_eq!(swapchain_composite_alpha(A::empty()), None);
     }
 
     #[test]

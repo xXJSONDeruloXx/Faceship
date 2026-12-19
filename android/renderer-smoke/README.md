@@ -24,3 +24,27 @@ does not test gameplay, audio, controller mapping, or imported drivers.
 The stock Vulkan probe under `android/probe` is independent. It is
 useful to distinguish driver prerequisites or surface errors from SDL
 or the Rust renderer. Neither app changes the device's driver.
+
+## Pocket FIT Elite test
+
+With the stock Qualcomm Adreno 830 driver (Vulkan 1.3.284, driver
+`0x80320030`), the stock probe presented successfully. Its loader did not
+advertise `VK_LUNARG_direct_driver_loading` on this device, so this
+is not evidence that driver imports work.
+
+The first real-renderer build failed during creation of the SDR
+`fs_copy_color` pipeline. Vulkan validation also found that the Android
+surface offered only inherited composite alpha; the renderer used to
+request opaque unconditionally. Selecting an advertised alpha mode
+removed that validation finding but did not fix the pipeline failure.
+Splitting the same WGSL into one entry per Android shader module let
+the renderer initialize on that driver. Desktop still embeds the same
+combined modules; the generator verifies both sets. This is a synthetic
+renderer test, not a gameplay or custom-driver test.
+
+The reproducible shader-generator build (no validation layer bundled)
+was tested on the same Pocket FIT Elite. The app visibly drew the
+synthetic rectangle at different positions before and after Home and
+returning to the same activity. The stock driver remained in use.
+`cargo test --locked -p sb4-shaders` and the focused renderer swapchain
+tests passed, and each Android module validated for Vulkan 1.3.

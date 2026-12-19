@@ -381,6 +381,7 @@ const QUERIES: u32 = 6;
 /// Compiled from `shaders/uber.wgsl` by `cargo run -p sb4-shaders`.
 static SHADER: &[u8] = include_bytes!("../shaders/uber.spv");
 /// Compiled from `shaders/copy.wgsl` the same way.
+#[cfg(not(target_os = "android"))]
 static COPY_SHADER: &[u8] = include_bytes!("../shaders/copy.spv");
 /// And from `shaders/present.wgsl`.
 static PRESENT_SHADER: &[u8] = include_bytes!("../shaders/present.spv");
@@ -1904,6 +1905,7 @@ pub(crate) fn staging_bytes(frame: &Frame) -> u64 {
 struct CopyPass {
     set_layout: vk::DescriptorSetLayout,
     layout: vk::PipelineLayout,
+    #[cfg(not(target_os = "android"))]
     shader: vk::ShaderModule,
     color: vk::Pipeline,
     depth: vk::Pipeline,
@@ -1946,9 +1948,13 @@ impl CopyPass {
             d.create_pipeline_layout(&vk::PipelineLayoutCreateInfo::default().set_layouts(&set_layouts).push_constant_ranges(&ranges), None)
         }
         .map_err(vk_err("create copy pipeline layout"))?;
-        let code = ash::util::read_spv(&mut std::io::Cursor::new(COPY_SHADER)).map_err(|e| format!("read copy shader: {e}"))?;
-        let shader = unsafe { d.create_shader_module(&vk::ShaderModuleCreateInfo::default().code(&code), None) }
-            .map_err(vk_err("create copy shader module"))?;
+        let load = |bytes: &[u8]| -> Result<_> {
+            let code = ash::util::read_spv(&mut std::io::Cursor::new(bytes)).map_err(|e| format!("read copy shader: {e}"))?;
+            unsafe { d.create_shader_module(&vk::ShaderModuleCreateInfo::default().code(&code), None) }
+                .map_err(vk_err("create copy shader module"))
+        };
+        #[cfg(not(target_os = "android"))]
+        let shader = load(COPY_SHADER)?;
         let sampler = unsafe {
             d.create_sampler(
                 &vk::SamplerCreateInfo::default()
@@ -1962,9 +1968,26 @@ impl CopyPass {
         }
         .map_err(vk_err("create copy sampler"))?;
         let pipeline = |entry: &std::ffi::CStr, format: vk::Format| -> Result<vk::Pipeline> {
+            #[cfg(not(target_os = "android"))]
+            let (vertex, fragment) = (shader, shader);
+            #[cfg(target_os = "android")]
+            let (vertex, fragment) = {
+                // Use the same entries as desktop. The stock Adreno driver on Pocket FIT
+                // rejected the combined module but accepts one entry per shader module.
+                let bytes: &[u8] = match entry.to_bytes() {
+                    b"fs_copy_color" => include_bytes!("../shaders/android-copy-fs_copy_color.spv"),
+                    b"fs_copy_depth" => include_bytes!("../shaders/android-copy-fs_copy_depth.spv"),
+                    b"fs_show" => include_bytes!("../shaders/android-copy-fs_show.spv"),
+                    b"fs_read" => include_bytes!("../shaders/android-copy-fs_read.spv"),
+                    _ => return Err(format!("unknown copy shader entry: {entry:?}")),
+                };
+                let vertex = load(include_bytes!("../shaders/android-copy-vs_copy.spv"))?;
+                let fragment = load(bytes).inspect_err(|_| unsafe { d.destroy_shader_module(vertex, None) })?;
+                (vertex, fragment)
+            };
             let stages = [
-                vk::PipelineShaderStageCreateInfo::default().stage(vk::ShaderStageFlags::VERTEX).module(shader).name(c"vs_copy"),
-                vk::PipelineShaderStageCreateInfo::default().stage(vk::ShaderStageFlags::FRAGMENT).module(shader).name(entry),
+                vk::PipelineShaderStageCreateInfo::default().stage(vk::ShaderStageFlags::VERTEX).module(vertex).name(c"vs_copy"),
+                vk::PipelineShaderStageCreateInfo::default().stage(vk::ShaderStageFlags::FRAGMENT).module(fragment).name(entry),
             ];
             let vertex_input = vk::PipelineVertexInputStateCreateInfo::default();
             let assembly = vk::PipelineInputAssemblyStateCreateInfo::default().topology(vk::PrimitiveTopology::TRIANGLE_LIST);
@@ -1988,8 +2011,13 @@ impl CopyPass {
                 .dynamic_state(&dynamic)
                 .layout(layout)
                 .push_next(&mut rendering);
-            Ok(unsafe { d.create_graphics_pipelines(vk::PipelineCache::null(), &[info], None) }
-                .map_err(|(_, e)| format!("create copy pipeline: {e}"))?[0])
+            let built = unsafe { d.create_graphics_pipelines(vk::PipelineCache::null(), &[info], None) };
+            #[cfg(target_os = "android")]
+            unsafe {
+                d.destroy_shader_module(vertex, None);
+                d.destroy_shader_module(fragment, None);
+            }
+            Ok(built.map_err(|(_, e)| format!("create copy pipeline {entry:?} ({format:?}): {e}"))?[0])
         };
         // Depth copies hold the depth's bytes, and a copy on its way back to the game's memory
         // is the console's: 8 bits a channel, whatever the render target is.
@@ -1997,7 +2025,7 @@ impl CopyPass {
         let depth = pipeline(c"fs_copy_depth", COLOR_FORMAT)?;
         let show = pipeline(c"fs_show", efb_format)?;
         let read = pipeline(c"fs_read", COLOR_FORMAT)?;
-        Ok(CopyPass { set_layout, layout, shader, color, depth, show, read, sampler })
+        Ok(CopyPass { set_layout, layout, #[cfg(not(target_os = "android"))] shader, color, depth, show, read, sampler })
     }
 
     fn destroy(&self, d: &ash::Device) {
@@ -2007,6 +2035,7 @@ impl CopyPass {
             d.destroy_pipeline(self.show, None);
             d.destroy_pipeline(self.read, None);
             d.destroy_sampler(self.sampler, None);
+            #[cfg(not(target_os = "android"))]
             d.destroy_shader_module(self.shader, None);
             d.destroy_pipeline_layout(self.layout, None);
             d.destroy_descriptor_set_layout(self.set_layout, None);
